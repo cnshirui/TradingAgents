@@ -3,22 +3,17 @@
 #
 #   ./claude.sh AMD                 # analyze one ticker
 #   ./claude.sh AMD NVDA MU         # several, run one after another
-#   ./claude.sh MUU_20260922.md     # only convert an existing report to PDF
-#   ./claude.sh last                # copy the newest run's report + PDF to the root
+#   ./claude.sh 20261123_MUU.md     # only convert an existing report to PDF
 #
-# After each analysis the complete report (<date>_<TICKER>.md) is copied to
-# the project root and a PDF is rendered next to it.
-# All analysis settings live below; only the symbol changes per run.
+# Each analysis is saved to the project root as <YYYYMMDD>_<TICKER>.md, with a
+# PDF rendered next to it. Settings live below; only the symbol changes per run.
 set -euo pipefail
 
 # ---- analysis settings (edit here) ------------------------------------------
-DATE="0"                          # 0 = today, -1 = yesterday, or YYYY-MM-DD
-LANG_OUT="Chinese"                # report language
-ANALYSTS="all"                    # or market,social,news,fundamentals
-DEPTH="Deep"                      # Shallow / Medium / Deep, or a round count
-PROVIDER="anthropic"
-QUICK_LLM="claude-fable-5-2"
-DEEP_LLM="claude-fable-5-2"
+MODEL="anthropic/claude-fable-5-2"
+REASONING="high"                  # none … max
+LANG_OUT="简体中文"                # report language
+TIME_LIMIT="30m"                  # per ticker
 # -----------------------------------------------------------------------------
 
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -30,9 +25,14 @@ if [ $# -eq 0 ]; then
   exit 1
 fi
 
-eval "$(conda shell.bash hook)"
-conda activate tradingagents
-REPORTS_DIR="$(python -c 'from tradingagents.default_config import DEFAULT_CONFIG; from pathlib import Path; print(Path(DEFAULT_CONFIG["results_dir"]) / "reports")')"
+# The CLI reads keys from the environment, not from .env. Export only the
+# keys that have a value: an empty one would shadow a key stored with
+# `tradingagents key <provider>`.
+if [ -f .env ]; then
+  while IFS='=' read -r key value; do
+    [ -n "$value" ] && export "$key=$value"
+  done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env)
+fi
 
 # md_to_pdf FILE.md OUT.pdf
 # pandoc turns the markdown into HTML; headless Chrome prints it to PDF.
@@ -79,56 +79,32 @@ CSS
   fi
 }
 
-# publish_report [TICKER]
-# Copy the newest run's complete report (for TICKER, or any ticker when
-# omitted) to the project root and render its PDF. Runs are ordered by the
-# timestamp in the directory name, not by mtime.
-publish_report() {
-  local ticker="${1:-}" dir md base run
-  dir="$(ls -d "$REPORTS_DIR/${ticker:+${ticker}_}"*_*/ 2>/dev/null | sort -t_ -k2,3 | tail -1 || true)"
-  if [ -z "$dir" ]; then
-    echo "!! no report directory found for $ticker" >&2
-    return
-  fi
-  run="$(basename "$dir")"
-  run="${run%_*}"
-  base="${run##*_}_${run%_*}"
-  md="$dir$base.md"
-  if [ ! -f "$md" ]; then
-    md="$(ls "$dir"*_*.md 2>/dev/null | grep -v complete_report | head -1 || true)"
-  fi
-  if [ -z "$md" ]; then
-    echo "!! no complete report found in $dir" >&2
-    return
-  fi
-  cp "$md" "./$base.md"
-  echo "Complete report: $base.md"
-  md_to_pdf "./$base.md" "./$base.pdf" || true
-}
-
 # run_analysis TICKER
+# Exit code 3 means a limit was reached and the answer may be partial; it is
+# still kept. Any other failure leaves no report behind.
 run_analysis() {
-  local ticker="$1" preset
-  preset="$(mktemp -t "tradingagents-$ticker.XXXXXX")"
-  cat > "$preset" <<PRESET
-symbol=$ticker
-date=$DATE
-lang=$LANG_OUT
-analysts=$ANALYSTS
-depth=$DEPTH
-provider=$PROVIDER
-quickLLM=$QUICK_LLM
-deepLLM=$DEEP_LLM
-PRESET
+  local ticker="$1" out status=0
+  out="$(date +%Y%m%d)_$ticker.md"
   echo "==> $ticker"
-  tradingagents "$preset"
-  rm -f "$preset"
-  publish_report "$ticker"
+  if [ ! -f dist/cli/main.js ]; then
+    npm ci --ignore-scripts && npm run build
+  fi
+  node dist/cli/main.js --model "$MODEL" --reasoning "$REASONING" \
+    --limit "question.time=$TIME_LIMIT" \
+    -p "Use the full-analysis skill for $ticker as of today. Write the whole report in $LANG_OUT, in Markdown, ending with a clear rating and the reasons for it." \
+    > "$out" || status=$?
+  if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then
+    rm -f "$out"
+    echo "!! analysis failed for $ticker (exit $status)" >&2
+    return
+  fi
+  [ "$status" -eq 3 ] && echo "!! $ticker stopped at a limit; the report may be partial" >&2
+  echo "Complete report: $out"
+  md_to_pdf "$out" "${out%.md}.pdf" || true
 }
 
 for arg in "$@"; do
   case "$arg" in
-    last) publish_report ;;
     *.md) md_to_pdf "$arg" "${arg%.md}.pdf" ;;
     *)    run_analysis "$(echo "$arg" | tr '[:lower:]' '[:upper:]')" ;;
   esac

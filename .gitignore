@@ -9,3 +9,7 @@ dist-bin/
 reports/
 *.pdf
 .DS_Store
+
+# Analyses exported to the project root by claude.sh / gemini.sh
+/[0-9]*_*.md
+/*_[0-9]*.md
