@@ -221,3 +221,30 @@ def test_reddit_full_page_does_not_vouch_for_older_days(monkeypatch):
         start_date=str(today - timedelta(days=6)), end_date=str(today - timedelta(days=5)),
     )
     assert "unavailable" in out and "no reddit posts" not in out.lower()
+
+
+def test_window_ending_today_keeps_items_utc_dates_as_tomorrow(monkeypatch):
+    """An evening run west of UTC keeps the last hours of its local day; a backtest does not."""
+    from datetime import UTC, date, datetime
+
+    from tradingagents.dataflows import date_window
+
+    just_now = datetime(2026, 11, 24, 5, 29, tzinfo=UTC)  # 21:29 PST on the 23rd
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 24, 5, 30, tzinfo=UTC)
+
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return date(2026, 11, 23)
+
+    monkeypatch.setattr(date_window, "datetime", Clock)
+    monkeypatch.setattr(date_window, "date", Today)
+    day = datetime(2026, 11, 23)
+    assert date_window.in_window(just_now, day, day)
+    assert not date_window.in_window(just_now, datetime(2026, 11, 22), datetime(2026, 11, 22))
+    assert date_window.coverage_gap([just_now], "2026-11-23", "2026-11-23", "X", "y") is not None
+    assert date_window.coverage_gap([just_now], "2026-11-24", "2026-11-24", "X", "y") is None

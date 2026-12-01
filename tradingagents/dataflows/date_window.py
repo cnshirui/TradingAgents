@@ -28,7 +28,14 @@ def in_window(pub_dt: datetime | None, start_dt: datetime, end_dt: datetime) -> 
     """
     end = to_utc(end_dt)
     if pub_dt is not None:
-        return to_utc(start_dt) <= to_utc(pub_dt) < end + timedelta(days=1)
+        if to_utc(pub_dt) < to_utc(start_dt):
+            return False
+        # A window ending on the run's local today reaches the present: nothing
+        # published so far is look-ahead. The UTC bound alone drops the last
+        # hours of an evening run west of Greenwich, where UTC is already tomorrow.
+        return to_utc(pub_dt) < end + timedelta(days=1) or (
+            end_dt.date() >= date.today() and to_utc(pub_dt) <= datetime.now(UTC)
+        )
     return end >= datetime.now(UTC) - timedelta(days=1)
 
 
@@ -60,7 +67,8 @@ def coverage_gap(
     """
     now = datetime.now(UTC)
     oldest = min((to_utc(d) for d in dates if d is not None), default=now)
-    if datetime.strptime(end_date, "%Y-%m-%d").date() > now.date():
+    # "Today" is the local day, as the trade date is (get_current_date).
+    if datetime.strptime(end_date, "%Y-%m-%d").date() > max(now.date(), date.today()):
         reason = "the window extends past today"
     elif oldest.date() > datetime.strptime(start_date, "%Y-%m-%d").date():
         reason = "it only serves recent items"
