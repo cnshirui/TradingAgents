@@ -32,6 +32,7 @@ fi
 
 eval "$(conda shell.bash hook)"
 conda activate tradingagents
+REPORTS_DIR="$(python -c 'from tradingagents.default_config import DEFAULT_CONFIG; from pathlib import Path; print(Path(DEFAULT_CONFIG["results_dir"]) / "reports")')"
 
 # md_to_pdf FILE.md OUT.pdf
 # pandoc turns the markdown into HTML; headless Chrome prints it to PDF.
@@ -84,7 +85,7 @@ CSS
 # timestamp in the directory name, not by mtime.
 publish_report() {
   local ticker="${1:-}" dir md base run
-  dir="$(ls -d "reports/${ticker}"*_*/ 2>/dev/null | sort -t_ -k2,3 | tail -1)"
+  dir="$(ls -d "$REPORTS_DIR/${ticker:+${ticker}_}"*_*/ 2>/dev/null | sort -t_ -k2,3 | tail -1 || true)"
   if [ -z "$dir" ]; then
     echo "!! no report directory found for $ticker" >&2
     return
@@ -94,7 +95,7 @@ publish_report() {
   base="${run##*_}_${run%_*}"
   md="$dir$base.md"
   if [ ! -f "$md" ]; then
-    md="$(ls "$dir"*_*.md 2>/dev/null | grep -v complete_report | head -1)"
+    md="$(ls "$dir"*_*.md 2>/dev/null | grep -v complete_report | head -1 || true)"
   fi
   if [ -z "$md" ]; then
     echo "!! no complete report found in $dir" >&2
