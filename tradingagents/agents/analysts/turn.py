@@ -22,8 +22,12 @@ def take_turn(prompt, llm, tools, messages):
         # call may still try, and some providers then answer with nothing.
         prompt = prompt.partial(tool_names="none; your tool rounds are spent")
         result = (prompt | llm).invoke(_as_text(messages))
+        if not result.content.strip():
+            raise ValueError("Analyst returned an empty final report")
         return result, result.content
     result = (prompt | llm.bind_tools(tools)).invoke(messages)
+    if not result.tool_calls and not result.content.strip():
+        return take_turn(prompt, llm, tools, [*messages, HumanMessage(WRAP_UP)])
     return result, "" if result.tool_calls else result.content
 
 
