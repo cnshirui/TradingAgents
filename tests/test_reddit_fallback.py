@@ -333,3 +333,36 @@ def test_a_crypto_pair_is_fetched_from_its_communities_in_one_request():
     query, subs = fetch.call_args.args[:2]
     assert (query, subs) == ("ETH", "ethereum+CryptoCurrency+CryptoMarkets")
     assert "r/wallstreetbets" not in out
+
+
+def test_app_credentials_route_the_search_through_oauth(monkeypatch):
+    import io
+    import json
+
+    monkeypatch.setenv("REDDIT_CLIENT_ID", "id")
+    monkeypatch.setenv("REDDIT_CLIENT_SECRET", "secret")
+    replies = [
+        {"access_token": "tok"},
+        {"data": {"children": [{"data": {
+            "title": "NVDA via oauth", "selftext": "body", "subreddit": "stocks",
+            "created_utc": reddit._iso_to_timestamp("2026-05-20T14:30:00Z")}}]}},
+    ]
+    seen = []
+
+    def fake_urlopen(req, timeout=None):
+        seen.append((req.full_url, req.get_header("Authorization")))
+        return io.BytesIO(json.dumps(replies[len(seen) - 1]).encode())
+
+    with patch.object(reddit, "urlopen", side_effect=fake_urlopen):
+        out = reddit.fetch_reddit_posts("NVDA", subreddits=("stocks",))
+    assert "NVDA via oauth" in out
+    assert seen[0][1].startswith("Basic ")
+    assert seen[1][0].startswith("https://oauth.reddit.com/r/stocks/search?")
+    assert seen[1][1] == "Bearer tok"
+
+
+def test_a_failed_oauth_fetch_is_unavailable_not_silence(monkeypatch):
+    monkeypatch.setenv("REDDIT_CLIENT_ID", "id")
+    monkeypatch.setenv("REDDIT_CLIENT_SECRET", "secret")
+    with patch.object(reddit, "urlopen", side_effect=OSError("boom")):
+        assert "Reddit unavailable" in reddit.fetch_reddit_posts("NVDA", subreddits=("a",))

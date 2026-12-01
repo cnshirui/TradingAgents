@@ -9,16 +9,23 @@ A fetch that fails is reported as ``<unavailable>``, never as "no posts found":
 the two are different claims, and passing a rate-limited fetch off as silence
 hands the sentiment analyst a signal that was never observed (#1295).
 
-No API key required. Returns formatted plaintext blocks ready for prompt
+With ``REDDIT_CLIENT_ID`` and ``REDDIT_CLIENT_SECRET`` set (a free "script" app
+from https://www.reddit.com/prefs/apps), the same search goes through Reddit's
+OAuth API instead, which keeps working where the anonymous feed is refused.
+
+No API key required otherwise. Returns formatted plaintext blocks ready for prompt
 injection and degrades gracefully — returns a placeholder string rather than
 raising, so callers never special-case missing data.
 """
 
 from __future__ import annotations
 
+import base64
 import html
 import http.client
+import json
 import logging
+import os
 import random
 import re
 import time
@@ -245,6 +252,38 @@ def _fetch_subreddit_rss(
     return posts
 
 
+def _fetch_subreddit_oauth(ticker: str, sub: str, limit: int, timeout: float) -> list[dict] | None:
+    """The same search through Reddit's OAuth API, with an app-only token.
+
+    Same contract as ``_fetch_subreddit_rss``: ``[]`` for no matches, ``None``
+    for a failed fetch.
+    """
+    creds = f"{os.environ['REDDIT_CLIENT_ID']}:{os.environ['REDDIT_CLIENT_SECRET']}"
+    token_req = Request(
+        "https://www.reddit.com/api/v1/access_token",
+        data=b"grant_type=client_credentials",
+        headers={"User-Agent": _UA,
+                 "Authorization": "Basic " + base64.b64encode(creds.encode()).decode()},
+    )
+    try:
+        with urlopen(token_req, timeout=timeout) as resp:
+            token = json.loads(_read_capped(resp))["access_token"]
+        search_req = Request(
+            f"https://oauth.reddit.com/r/{sub}/search?{_search_qs(ticker, limit)}",
+            headers={"User-Agent": _UA, "Authorization": f"Bearer {token}"},
+        )
+        with urlopen(search_req, timeout=timeout) as resp:
+            children = json.loads(_read_capped(resp))["data"]["children"]
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
+        logger.warning("Reddit OAuth fetch failed for r/%s · %s: %s", sub, ticker, exc)
+        return None
+    return [
+        {"title": d.get("title") or "", "created_utc": d.get("created_utc"),
+         "selftext": d.get("selftext") or "", "subreddit": d.get("subreddit") or ""}
+        for d in (c.get("data") or {} for c in children)
+    ]
+
+
 def fetch_reddit_posts(
     ticker: str,
     subreddits: Iterable[str] | None = None,
@@ -277,7 +316,9 @@ def fetch_reddit_posts(
     # ("BTC") so the query actually matches discussion instead of near-nothing.
     ticker = crypto_base(ticker) or ticker
     label = ", ".join(f"r/{s}" for s in subreddits)
-    fetched = _fetch_subreddit_rss(ticker, "+".join(subreddits), _FEED_PAGE, timeout)
+    has_app = os.getenv("REDDIT_CLIENT_ID") and os.getenv("REDDIT_CLIENT_SECRET")
+    fetch = _fetch_subreddit_oauth if has_app else _fetch_subreddit_rss
+    fetched = fetch(ticker, "+".join(subreddits), _FEED_PAGE, timeout)
     if fetched is None:
         return f"<Reddit unavailable: fetch failed ({label}); this is not an absence of discussion>"
 
