@@ -47,6 +47,12 @@ class NormalizedChatAnthropic(ChatAnthropic):
     downstream handling.
     """
 
+    def with_structured_output(self, schema, *, method=None, **kwargs):
+        # Fable 5.2 rejects forced tool calls; use native JSON schema instead.
+        if method is None:
+            method = "json_schema" if self.model == "claude-fable-5-2" else "function_calling"
+        return super().with_structured_output(schema, method=method, **kwargs)
+
     def invoke(self, input, config=None, **kwargs):
         return normalize_content(super().invoke(input, config, **kwargs))
 
@@ -60,7 +66,9 @@ class AnthropicClient(BaseLLMClient):
     def get_llm(self) -> Any:
         """Return configured ChatAnthropic instance."""
         self.warn_if_unknown_model()
-        llm_kwargs = {"model": self.model}
+        llm_kwargs = {"model": self.model, "timeout": 300}
+        if self.model == "claude-fable-5-2":
+            llm_kwargs["max_tokens"] = 16384
 
         if self.base_url:
             llm_kwargs["base_url"] = self.base_url

@@ -22,6 +22,12 @@ def _capture_kwargs(monkeypatch):
 
 @pytest.mark.unit
 class TestEffortGate:
+    def test_requests_have_a_default_timeout(self, monkeypatch):
+        captured = _capture_kwargs(monkeypatch)
+        mod.AnthropicClient(model="claude-fable-5-2", api_key="x").get_llm()
+        assert captured["kwargs"]["timeout"] == 300
+        assert captured["kwargs"]["max_tokens"] == 16384
+
     @pytest.mark.parametrize(
         "model",
         [
@@ -63,7 +69,7 @@ class TestEffortGate:
         "model",
         # Claude 5 family uses single-number version IDs; all are effort-capable.
         ["claude-sonnet-5", "claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-opus-5-5",
-         "claude-fable-5-1"],
+         "claude-fable-5-1", "claude-fable-5-2"],
     )
     def test_claude_5_family_receives_effort(self, monkeypatch, model):
         captured = _capture_kwargs(monkeypatch)

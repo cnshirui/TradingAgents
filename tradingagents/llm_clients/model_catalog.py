@@ -240,7 +240,7 @@ LEGACY_MODELS: dict[str, list[str]] = {
             "grok-4.20-multi-agent-0309"],
     "deepseek": ["deepseek-v4-flash"],
     "qwen": ["qwen3.7-max", "qwen3.7-plus", "qwen3.6-max", "qwen3.6-plus"],
-    "anthropic": ["claude-opus-5", "claude-fable-5", "claude-opus-4-8", "claude-opus-4-7"],
+    "anthropic": ["claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-opus-4-8", "claude-opus-4-7"],
 }
 
 
